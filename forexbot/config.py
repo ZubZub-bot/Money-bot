@@ -1,0 +1,118 @@
+"""Configuration loading (YAML file + environment variables for secrets)."""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field, fields
+from pathlib import Path
+
+import yaml
+
+
+@dataclass
+class StrategyConfig:
+    ema_fast: int = 20
+    ema_slow: int = 50
+    ema_trend: int = 200
+    rsi_period: int = 14
+    rsi_long_min: float = 50
+    rsi_long_max: float = 70
+    rsi_short_min: float = 30
+    rsi_short_max: float = 50
+    atr_period: int = 14
+    stop_atr_mult: float = 1.5
+    take_profit_atr_mult: float = 3.0
+
+
+@dataclass
+class RiskConfig:
+    risk_per_trade_pct: float = 0.5
+    max_daily_loss_pct: float = 2.0
+    max_open_trades: int = 3
+    max_spread_pips: float = 2.0
+
+
+@dataclass
+class SessionConfig:
+    timezone: str = "UTC"
+    start: str = "07:00"
+    end: str = "16:00"
+    flatten_at: str = "16:30"
+    weekdays: list[int] = field(default_factory=lambda: [0, 1, 2, 3, 4])
+
+
+@dataclass
+class BacktestConfig:
+    initial_balance: float = 10_000.0
+    account_currency: str = "USD"
+    spread_pips: float = 1.0
+    commission_per_100k: float = 0.0
+    conversion_rates: dict[str, float] = field(default_factory=dict)
+
+
+@dataclass
+class BrokerConfig:
+    environment: str = "practice"
+    api_token: str = ""
+    account_id: str = ""
+
+
+@dataclass
+class EngineConfig:
+    poll_seconds: int = 15
+
+
+@dataclass
+class Config:
+    broker: BrokerConfig = field(default_factory=BrokerConfig)
+    instruments: list[str] = field(default_factory=lambda: ["EUR_USD"])
+    timeframe: str = "M5"
+    strategy: StrategyConfig = field(default_factory=StrategyConfig)
+    risk: RiskConfig = field(default_factory=RiskConfig)
+    session: SessionConfig = field(default_factory=SessionConfig)
+    backtest: BacktestConfig = field(default_factory=BacktestConfig)
+    engine: EngineConfig = field(default_factory=EngineConfig)
+
+
+def _build(cls, data: dict | None):
+    data = data or {}
+    known = {f.name for f in fields(cls)}
+    unknown = set(data) - known
+    if unknown:
+        raise ValueError(f"Unknown {cls.__name__} keys: {sorted(unknown)}")
+    return cls(**data)
+
+
+def _load_dotenv(path: Path) -> None:
+    """Minimal .env reader so we don't need an extra dependency."""
+    if not path.exists():
+        return
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+
+
+def load_config(path: str | Path | None = None) -> Config:
+    _load_dotenv(Path(".env"))
+    raw: dict = {}
+    if path:
+        with open(path) as fh:
+            raw = yaml.safe_load(fh) or {}
+
+    cfg = Config(
+        broker=_build(BrokerConfig, raw.get("broker")),
+        instruments=list(raw.get("instruments", ["EUR_USD"])),
+        timeframe=raw.get("timeframe", "M5"),
+        strategy=_build(StrategyConfig, raw.get("strategy")),
+        risk=_build(RiskConfig, raw.get("risk")),
+        session=_build(SessionConfig, raw.get("session")),
+        backtest=_build(BacktestConfig, raw.get("backtest")),
+        engine=_build(EngineConfig, raw.get("engine")),
+    )
+    cfg.broker.api_token = os.environ.get("OANDA_API_TOKEN", cfg.broker.api_token)
+    cfg.broker.account_id = os.environ.get("OANDA_ACCOUNT_ID", cfg.broker.account_id)
+    if cfg.broker.environment not in ("practice", "live"):
+        raise ValueError("broker.environment must be 'practice' or 'live'")
+    return cfg

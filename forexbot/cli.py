@@ -1,0 +1,123 @@
+"""Command line interface: backtest, fetch, run."""
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from .backtest import Backtester
+from .config import load_config
+from .data import load_csv, save_csv, synthetic_candles
+
+log = logging.getLogger("forexbot")
+
+
+def _setup_logging(verbose: bool, logfile: str | None = None) -> None:
+    handlers: list[logging.Handler] = [logging.StreamHandler()]
+    if logfile:
+        Path(logfile).parent.mkdir(parents=True, exist_ok=True)
+        handlers.append(logging.FileHandler(logfile))
+    logging.basicConfig(level=logging.DEBUG if verbose else logging.INFO,
+                        format="%(asctime)s %(levelname)-7s %(name)s: %(message)s", handlers=handlers)
+
+
+def _broker(cfg):
+    from .broker.oanda import OandaBroker, OandaError
+    try:
+        return OandaBroker(cfg.broker.api_token, cfg.broker.account_id, cfg.broker.environment)
+    except OandaError as exc:
+        raise SystemExit(f"{exc}. Put them in a .env file (see .env.example) or export them.")
+
+
+def cmd_backtest(args) -> int:
+    cfg = load_config(args.config)
+    data = {}
+    if args.synthetic:
+        print("WARNING: synthetic random-walk data. Results say nothing about real profitability.\n")
+        data = {"EUR_USD": synthetic_candles(days=args.days)}
+    for spec in args.data or []:
+        inst, _, path = spec.partition("=")
+        if not path:
+            raise SystemExit(f"--data expects INSTRUMENT=path.csv, got {spec!r}")
+        data[inst] = load_csv(path)
+    if not data:
+        raise SystemExit("Provide --data INSTRUMENT=file.csv (see `fetch`) or --synthetic")
+
+    result = Backtester(cfg).run(data)
+    print(json.dumps(result.stats, indent=2))
+    if args.trades_out:
+        result.trades_frame().to_csv(args.trades_out, index=False)
+        print(f"Trades written to {args.trades_out}")
+    return 0
+
+
+def cmd_fetch(args) -> int:
+    cfg = load_config(args.config)
+    broker = _broker(cfg)
+    start = datetime.now(timezone.utc) - timedelta(days=args.days)
+    for inst in args.instrument or cfg.instruments:
+        df = broker.fetch_history(inst, args.granularity or cfg.timeframe, start)
+        out = Path(args.out_dir) / f"{inst}_{args.granularity or cfg.timeframe}.csv"
+        save_csv(df, out)
+        print(f"{inst}: {len(df)} candles -> {out}")
+    return 0
+
+
+def cmd_run(args) -> int:
+    from .engine import TradingEngine
+
+    cfg = load_config(args.config)
+    _setup_logging(args.verbose, args.log_file)
+    if cfg.broker.environment == "live" and not args.dry_run and not args.i_accept_the_risk:
+        raise SystemExit(
+            "Refusing to trade a LIVE (real money) account without --i-accept-the-risk.\n"
+            "Run on a practice account first, and backtest thoroughly."
+        )
+    engine = TradingEngine(cfg, _broker(cfg), dry_run=args.dry_run)
+    acct = engine.broker.get_account()
+    log.info("Connected to OANDA %s account: balance %.2f %s", cfg.broker.environment, acct.balance, acct.currency)
+    try:
+        engine.run_forever()
+    except KeyboardInterrupt:
+        log.info("Stopped by user. Open trades keep their broker-side stop loss / take profit.")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="forexbot", description="Forex day-trading bot (OANDA)")
+    p.add_argument("-c", "--config", default="config.yaml" if Path("config.yaml").exists() else None,
+                   help="YAML config (default: config.yaml if present)")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    b = sub.add_parser("backtest", help="Backtest the strategy on historical candles")
+    b.add_argument("--data", action="append", metavar="INST=CSV", help="e.g. EUR_USD=data/EUR_USD_M5.csv")
+    b.add_argument("--synthetic", action="store_true", help="use random synthetic data (smoke test)")
+    b.add_argument("--days", type=int, default=60, help="days of synthetic data")
+    b.add_argument("--trades-out", help="write individual trades to CSV")
+    b.set_defaults(func=cmd_backtest)
+
+    f = sub.add_parser("fetch", help="Download historical candles from OANDA to CSV")
+    f.add_argument("--instrument", action="append", help="default: instruments from config")
+    f.add_argument("--granularity", help="default: timeframe from config")
+    f.add_argument("--days", type=int, default=180)
+    f.add_argument("--out-dir", default="data")
+    f.set_defaults(func=cmd_fetch)
+
+    r = sub.add_parser("run", help="Run the trading loop against OANDA")
+    r.add_argument("--dry-run", action="store_true", help="log orders instead of sending them")
+    r.add_argument("--i-accept-the-risk", action="store_true", help="required for a live account")
+    r.add_argument("--log-file", default="logs/forexbot.log")
+    r.add_argument("-v", "--verbose", action="store_true")
+    r.set_defaults(func=cmd_run)
+
+    args = p.parse_args(argv)
+    if args.cmd != "run":
+        _setup_logging(False)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

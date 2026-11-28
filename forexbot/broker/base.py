@@ -1,0 +1,55 @@
+"""Broker interface used by the live engine."""
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
+
+import pandas as pd
+
+
+@dataclass
+class AccountInfo:
+    balance: float
+    nav: float          # balance + unrealized P/L
+    currency: str
+
+
+@dataclass
+class Quote:
+    instrument: str
+    bid: float
+    ask: float
+    quote_to_home: float | None = None   # quote-currency -> account-currency factor
+
+
+@dataclass
+class OpenTrade:
+    id: str
+    instrument: str
+    units: int          # signed: + long, - short
+    price: float
+    unrealized_pl: float
+    tag: str | None = None
+
+
+class Broker(ABC):
+    @abstractmethod
+    def get_account(self) -> AccountInfo: ...
+
+    @abstractmethod
+    def get_candles(self, instrument: str, granularity: str, count: int) -> pd.DataFrame:
+        """Completed mid candles indexed by UTC open time with open/high/low/close/volume."""
+
+    @abstractmethod
+    def get_quote(self, instrument: str) -> Quote: ...
+
+    @abstractmethod
+    def get_open_trades(self) -> list[OpenTrade]: ...
+
+    @abstractmethod
+    def market_order(
+        self, instrument: str, units: int, stop_loss: float, take_profit: float, tag: str
+    ) -> dict: ...
+
+    @abstractmethod
+    def close_trade(self, trade_id: str) -> dict: ...

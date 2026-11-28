@@ -1,0 +1,44 @@
+# Copy to config.yaml and edit. Secrets (API token, account id) come from
+# environment variables OANDA_API_TOKEN / OANDA_ACCOUNT_ID, never this file.
+
+broker:
+  environment: practice        # practice (demo money) | live (real money)
+
+instruments: [EUR_USD, GBP_USD, USD_JPY]
+timeframe: M5                  # OANDA granularity: M1, M5, M15, M30, H1 ...
+
+strategy:
+  ema_fast: 20
+  ema_slow: 50
+  ema_trend: 200               # only trade in the direction of this EMA
+  rsi_period: 14
+  rsi_long_min: 50             # long entries need RSI in [50, 70]
+  rsi_long_max: 70
+  rsi_short_min: 30            # short entries need RSI in [30, 50]
+  rsi_short_max: 50
+  atr_period: 14
+  stop_atr_mult: 1.5           # stop loss = 1.5 x ATR from entry
+  take_profit_atr_mult: 3.0    # take profit = 3 x ATR (2:1 reward/risk)
+
+risk:
+  risk_per_trade_pct: 0.5      # % of balance lost if the stop is hit
+  max_daily_loss_pct: 2.0      # stop opening trades for the day past this
+  max_open_trades: 3
+  max_spread_pips: 2.0         # skip entries when spread is wider
+
+session:                       # day trading: no positions held overnight
+  timezone: UTC
+  start: "07:00"               # new entries allowed from (London open)
+  end: "16:00"                 # no new entries after
+  flatten_at: "16:30"          # close everything the bot opened
+  weekdays: [0, 1, 2, 3, 4]    # Mon-Fri
+
+backtest:
+  initial_balance: 10000
+  account_currency: USD
+  spread_pips: 1.0
+  commission_per_100k: 0.0     # per side, in account currency
+  conversion_rates: {}         # needed for crosses, e.g. {GBP_USD: 1.27}
+
+engine:
+  poll_seconds: 15
