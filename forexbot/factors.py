@@ -106,7 +106,11 @@ def value_signals(prices, rates, cpi, cfg: FactorConfig) -> pd.DataFrame:
     # CPI is published with a lag: use it 2 months later; drop values older than 18 months.
     c = cpi.copy()
     c.index = c.index + pd.offsets.MonthBegin(2)
-    c = c.reindex(c.index.union(me)).ffill(limit=18).reindex(me)
+    # One row per month, so the 18-month staleness limit really is 18 months.
+    months = me.to_period("M").to_timestamp()
+    c = c.resample("MS").last()
+    c = c.reindex(c.index.union(months)).ffill(limit=18).reindex(months)
+    c.index = me
     px = prices.reindex(me)
     rows = {}
     for d in me:

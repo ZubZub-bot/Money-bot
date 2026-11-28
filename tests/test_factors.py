@@ -212,3 +212,10 @@ def test_evaluate_equity_curve_starts_at_one(tmp_path):
     rep = evaluate("trend", make_data(), FactorConfig(strategy="trend"), start="2008-01-01")
     first = next(iter(rep["equity_monthly"].values()))
     assert 0.9 < first < 1.1
+
+
+def test_value_uses_cpi_up_to_18_months_old():
+    d = make_data(drift={"EUR_USD": 0.0006})
+    d["cpi"] = d["cpi"][d["cpi"].index <= "2014-01-01"]     # last CPI ~12 months before the end
+    sig = value_signals(d["prices"], d["rates"], d["cpi"], FactorConfig())
+    assert sig.iloc[-1].notna().all() and sig.iloc[-1].abs().sum() > 0

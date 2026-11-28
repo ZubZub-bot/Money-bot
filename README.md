@@ -58,8 +58,8 @@ fee**:
 
 | Fee per year | Trend | Carry | Value | Combined |
 |---|---|---|---|---|
-| 0.5% | Sharpe +0.07, paper only | **+0.36, passes** | +0.23, paper only | **+0.48, passes** (+3.5%/yr, −21% worst drawdown) |
-| 2.5% (OANDA's published example) | −0.32 | +0.13 | −0.36 | −0.07, paper only |
+| 0.5% | Sharpe +0.07, paper only | **+0.36, passes** | +0.28, paper only | **+0.48, passes** (+3.6%/yr, −21% worst drawdown) |
+| 2.5% (OANDA's published example) | −0.32 | +0.13 | −0.25 | −0.04, paper only |
 
 The fee is charged on every open position, every day, and it turns a modest edge into a
 loss. Check your broker's real rate before trading. The live engine reads OANDA's actual
