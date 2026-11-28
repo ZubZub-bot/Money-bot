@@ -22,6 +22,37 @@ controls that are always on.
 | **Safety** | Only touches trades tagged `forexbot`, so your manual trades are left alone. A live account needs an explicit `--i-accept-the-risk` flag. `--dry-run` logs orders without sending them. |
 | **Backtester** (`forexbot/backtest.py`) | Bar-by-bar with conservative fills: entry on the next bar's open, spread applied, stop assumed hit first when the stop and target fall in the same bar, and gaps fill at the worse price. |
 
+## Desktop app (GUI)
+
+Everything below is also available in a point-and-click app:
+
+```bash
+python -m forexbot.gui        # or double-click MoneyBot.pyw
+```
+
+| Tab | What it does |
+|---|---|
+| **Settings** | OANDA login (with a *Test connection* button), pairs, timeframe, and every strategy and risk setting, each with a one-line explanation |
+| **Data** | Download history from OANDA, add your own CSVs, or use synthetic demo data |
+| **Backtest** | Run a backtest, then see P/L, win rate, profit factor and drawdown, plus an equity chart and a table of every trade |
+| **Validate** | Walk-forward test and Monte Carlo, ending in a plain-English verdict on whether there is a real edge (see below) |
+| **Trade** | Start or stop the bot (dry run, or real orders), see live balance and open trades, read the activity log, and use the *Close all bot trades now* button |
+
+The app keeps its files in `~/MoneyBot/`: `config.yaml`, `.env` (your
+credentials, never uploaded), `data/` and `logs/`. Starting a live
+(real-money) account asks for confirmation first.
+
+**Standalone app (no Python needed to run it).** Build it once on the
+operating system you want to use:
+
+```bash
+pip install pyinstaller
+python build_app.py     # -> dist/MoneyBot.exe (Windows) / dist/MoneyBot.app (macOS) / dist/MoneyBot (Linux)
+```
+
+On Linux the app needs Tk: `sudo apt install python3-tk`. The python.org
+installers for Windows and macOS include it.
+
 ## Setup
 
 ```bash
@@ -46,6 +77,9 @@ python -m forexbot backtest --data EUR_USD=data/EUR_USD_M5.csv \
                             --data USD_JPY=data/USD_JPY_M5.csv \
                             --trades-out trades.csv
 
+# 2b. Is there a real edge, or was the backtest luck/overfitting?
+python -m forexbot validate --data EUR_USD=data/EUR_USD_M5.csv --data GBP_USD=data/GBP_USD_M5.csv
+
 # 3. Watch what it *would* do against live prices, sending no orders
 python -m forexbot run --dry-run
 
@@ -65,6 +99,34 @@ their broker-side stop loss and take profit.
 
 Everything (pairs, timeframe, indicator periods, risk %, session hours) is in
 `config.yaml`. See the comments in `config.example.yaml`.
+
+## "Will it make money?" How to find out honestly
+
+No strategy guarantees profit. The **validate** command (and the Validate
+tab) is the closest you can get to an honest answer before risking money:
+
+1. **Walk-forward test.** The history is split into periods. For each
+   period, the bot picks the best parameters using only the data *before*
+   it, then trades the period it has never seen. Live trading works the
+   same way. The gap between the in-sample and out-of-sample results shows
+   how much of a normal backtest is overfitting.
+2. **Statistics.** A p-value estimates how likely the out-of-sample result
+   is to be plain luck.
+3. **Monte Carlo.** The trades are reshuffled thousands of times to show a
+   realistic range of returns, the chance of ending at a loss, and the
+   drawdowns you should be ready for.
+4. **Verdict:** `NO EDGE` / `WEAK / UNPROVEN` / `INCONCLUSIVE` /
+   `PROMISING (not guaranteed)`. Only consider real money after
+   **PROMISING** on a year or more of data across several pairs, followed
+   by several weeks on a practice account with similar results.
+
+Optional strategy features (try them in the validation grid, don't just
+switch them on):
+- `adx_min`: skip entries when ADX shows the trend is weak or choppy.
+- `breakeven_at_r`: once a trade is +1R, move its stop to the entry price.
+  This works in backtests and live (the bot moves the stop at OANDA).
+- `slippage_pips`: backtests now include slippage, so results are not
+  too optimistic.
 
 ## Running it continuously
 
@@ -96,6 +158,8 @@ forexbot/
   risk.py         sizing, pip math, daily loss breaker
   session.py      trading hours / flatten time
   backtest.py     backtester + statistics
+  validate.py     walk-forward optimisation, significance, Monte Carlo
+  gui.py          desktop app (Tkinter)
   engine.py       live trading loop
   broker/oanda.py OANDA v20 REST client
   data.py         CSV I/O, synthetic data
@@ -103,8 +167,6 @@ forexbot/
 
 ## Ideas for improving the strategy
 
-- Tune parameters per pair and timeframe. Use walk-forward testing, not a
-  single optimised backtest, to avoid curve-fitting.
 - Skip trading around high-impact news (NFP, CPI, central bank decisions).
-- Add a trailing stop or a move-to-breakeven at +1R.
-- Add an ADX filter to avoid choppy, trendless markets.
+- Add a trailing stop.
+- Run validation separately per pair, since each pair behaves differently.

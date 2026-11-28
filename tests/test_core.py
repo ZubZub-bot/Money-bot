@@ -126,3 +126,17 @@ def test_adx_filter_reduces_signals():
     base = EmaRsiStrategy(StrategyConfig()).compute(df)["signal"].abs().sum()
     filt = EmaRsiStrategy(StrategyConfig(adx_min=25)).compute(df)["signal"].abs().sum()
     assert 0 <= filt < base
+
+
+def test_config_roundtrip_excludes_secrets(tmp_path):
+    from forexbot.config import load_config, save_config, save_env
+    cfg = Config()
+    cfg.broker.api_token = "SECRET"
+    cfg.strategy.adx_min = 22
+    cfg.instruments = ["USD_JPY"]
+    save_config(cfg, tmp_path / "c.yaml")
+    assert "SECRET" not in (tmp_path / "c.yaml").read_text()
+    save_env(tmp_path / ".env", "tok123", "acct-9")
+    loaded = load_config(tmp_path / "c.yaml", env_path=tmp_path / ".env")
+    assert loaded.strategy.adx_min == 22 and loaded.instruments == ["USD_JPY"]
+    assert loaded.broker.api_token == "tok123" and loaded.broker.account_id == "acct-9"

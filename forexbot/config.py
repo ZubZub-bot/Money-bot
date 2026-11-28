@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass, field, fields
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
 import yaml
@@ -114,8 +114,8 @@ def _load_dotenv(path: Path) -> None:
         os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
 
 
-def load_config(path: str | Path | None = None) -> Config:
-    _load_dotenv(Path(".env"))
+def load_config(path: str | Path | None = None, env_path: str | Path = ".env") -> Config:
+    _load_dotenv(Path(env_path))
     raw: dict = {}
     if path:
         with open(path) as fh:
@@ -137,3 +137,32 @@ def load_config(path: str | Path | None = None) -> Config:
     if cfg.broker.environment not in ("practice", "live"):
         raise ValueError("broker.environment must be 'practice' or 'live'")
     return cfg
+
+
+def config_to_dict(cfg: Config) -> dict:
+    """Plain dict for YAML. Secrets are deliberately left out."""
+    d = asdict(cfg)
+    d["broker"] = {"environment": cfg.broker.environment}
+    return d
+
+
+def save_config(cfg: Config, path: str | Path) -> None:
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w") as fh:
+        yaml.safe_dump(config_to_dict(cfg), fh, sort_keys=False)
+
+
+def save_env(path: str | Path, api_token: str, account_id: str) -> None:
+    """Write/update OANDA credentials in a .env file, keeping other lines, readable only by you."""
+    path = Path(path)
+    lines = path.read_text().splitlines() if path.exists() else []
+    values = {"OANDA_API_TOKEN": api_token, "OANDA_ACCOUNT_ID": account_id}
+    out = [ln for ln in lines if ln.split("=", 1)[0].strip() not in values]
+    out += [f"{k}={v}" for k, v in values.items()]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(out) + "\n")
+    try:
+        path.chmod(0o600)
+    except OSError:
+        pass
+    os.environ.update(values)

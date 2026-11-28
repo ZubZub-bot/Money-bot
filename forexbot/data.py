@@ -29,7 +29,7 @@ def synthetic_candles(start: str = "2025-01-06", days: int = 60, freq: str = "5m
     rng = np.random.default_rng(seed)
     periods = int(days * 86400 / pd.Timedelta(freq).total_seconds())
     idx = pd.date_range(start, periods=periods, freq=freq, tz="UTC")
-    idx = idx[idx.weekday < 5]
+    idx = idx[idx.day_of_week < 5]
     n = len(idx)
     regime = np.repeat(rng.normal(0, vol / 4, n // 300 + 1), 300)[:n]
     rets = rng.normal(regime, vol)

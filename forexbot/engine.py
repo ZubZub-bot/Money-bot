@@ -10,7 +10,7 @@ Each ``step``:
 from __future__ import annotations
 
 import logging
-import time
+import threading
 from datetime import datetime, timezone
 from typing import Callable
 
@@ -150,13 +150,14 @@ class TradingEngine:
                      (fill.get("tradeOpened") or {}).get("tradeID"))
         return order
 
-    def run_forever(self) -> None:
+    def run_forever(self, stop_event: threading.Event | None = None) -> None:
+        """Poll until ``stop_event`` is set (or Ctrl+C)."""
+        stop_event = stop_event or threading.Event()
         log.info("Engine started: %s on %s, dry_run=%s", self.cfg.instruments, self.cfg.timeframe, self.dry_run)
-        while True:
+        while not stop_event.is_set():
             try:
                 self.step()
-            except KeyboardInterrupt:
-                raise
             except Exception:
                 log.exception("Step failed; retrying next poll")
-            time.sleep(self.cfg.engine.poll_seconds)
+            stop_event.wait(self.cfg.engine.poll_seconds)
+        log.info("Engine stopped")
