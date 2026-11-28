@@ -35,3 +35,18 @@ def atr(df: pd.DataFrame, period: int = 14) -> pd.Series:
         axis=1,
     ).max(axis=1)
     return tr.ewm(alpha=1 / period, adjust=False, min_periods=period).mean()
+
+
+def adx(df: pd.DataFrame, period: int = 14) -> pd.Series:
+    """Wilder's Average Directional Index: trend *strength* (0-100), direction-agnostic."""
+    up = df["high"].diff()
+    down = -df["low"].diff()
+    plus_dm = up.where((up > down) & (up > 0), 0.0)
+    minus_dm = down.where((down > up) & (down > 0), 0.0)
+    atr_w = atr(df, period)
+    smooth = lambda s: s.ewm(alpha=1 / period, adjust=False, min_periods=period).mean()
+    plus_di = 100 * smooth(plus_dm) / atr_w
+    minus_di = 100 * smooth(minus_dm) / atr_w
+    denom = (plus_di + minus_di).replace(0, np.nan)
+    dx = (100 * (plus_di - minus_di).abs() / denom).fillna(0)
+    return smooth(dx).where(atr_w.notna())

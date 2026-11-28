@@ -19,6 +19,9 @@ strategy:
   atr_period: 14
   stop_atr_mult: 1.5           # stop loss = 1.5 x ATR from entry
   take_profit_atr_mult: 3.0    # take profit = 3 x ATR (2:1 reward/risk)
+  adx_period: 14
+  adx_min: 0                   # 0 = off; 20-25 skips weak, choppy markets
+  breakeven_at_r: 0            # 0 = off; 1.0 moves the stop to entry at +1R profit
 
 risk:
   risk_per_trade_pct: 0.5      # % of balance lost if the stop is hit
@@ -38,7 +41,20 @@ backtest:
   account_currency: USD
   spread_pips: 1.0
   commission_per_100k: 0.0     # per side, in account currency
+  slippage_pips: 0.2           # extra cost per market fill (entries, stops)
   conversion_rates: {}         # needed for crosses, e.g. {GBP_USD: 1.27}
 
 engine:
   poll_seconds: 15
+
+validation:                    # `validate` command: walk-forward test + Monte Carlo
+  folds: 4
+  min_trades: 20
+  monte_carlo_runs: 5000
+  grid:                        # parameter sets tried on each training window
+    ema_fast: [10, 20]
+    ema_slow: [50]
+    stop_atr_mult: [1.0, 1.5, 2.0]
+    take_profit_atr_mult: [2.0, 3.0]
+    adx_min: [0, 20]
+    breakeven_at_r: [0, 1.0]

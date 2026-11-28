@@ -68,6 +68,8 @@ class TradingEngine:
             return []
 
         open_trades = self.bot_trades()
+        if self.cfg.strategy.breakeven_at_r > 0:
+            self._manage_breakeven(open_trades)
         busy = {t.instrument for t in open_trades}
         orders: list[dict] = []
         for inst in self.cfg.instruments:
@@ -79,6 +81,24 @@ class TradingEngine:
             if order:
                 orders.append(order)
         return orders
+
+    def _manage_breakeven(self, trades) -> None:
+        """Move a trade's stop to its entry price once it is +breakeven_at_r R in profit."""
+        r = self.cfg.strategy.breakeven_at_r
+        for t in trades:
+            if t.stop_loss is None or t.units == 0:
+                continue
+            side = 1 if t.units > 0 else -1
+            risk_dist = (t.price - t.stop_loss) * side
+            if risk_dist <= 0:
+                continue  # stop already at (or beyond) entry
+            q = self.broker.get_quote(t.instrument)
+            exit_price = q.bid if side > 0 else q.ask
+            if (exit_price - t.price) * side >= r * risk_dist:
+                log.info("%s trade %s at +%.1fR: moving stop to breakeven %.5f",
+                         t.instrument, t.id, r, t.price)
+                if not self.dry_run:
+                    self.broker.set_stop_loss(t.id, t.instrument, t.price)
 
     def _process_instrument(self, inst, now, account, busy: set[str], open_count: int) -> dict | None:
         candles = self.broker.get_candles(inst, self.cfg.timeframe, count=self.strategy.min_bars + 50)

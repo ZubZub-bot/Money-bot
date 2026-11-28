@@ -89,6 +89,7 @@ class OandaBroker(Broker):
                 id=t["id"], instrument=t["instrument"], units=int(float(t["currentUnits"])),
                 price=float(t["price"]), unrealized_pl=float(t.get("unrealizedPL", 0)),
                 tag=(t.get("clientExtensions") or {}).get("tag"),
+                stop_loss=float(t["stopLossOrder"]["price"]) if t.get("stopLossOrder") else None,
             )
             for t in data.get("trades", [])
         ]
@@ -104,6 +105,11 @@ class OandaBroker(Broker):
 
     def close_trade(self, trade_id: str) -> dict:
         return self._request("PUT", f"/v3/accounts/{self.account_id}/trades/{trade_id}/close", retries=1)
+
+    def set_stop_loss(self, trade_id: str, instrument: str, price: float) -> dict:
+        body = {"stopLoss": {"price": f"{price:.{price_precision(instrument)}f}", "timeInForce": "GTC"}}
+        return self._request("PUT", f"/v3/accounts/{self.account_id}/trades/{trade_id}/orders",
+                             json=body, retries=1)
 
     def fetch_history(self, instrument: str, granularity: str, start: datetime,
                       end: datetime | None = None) -> pd.DataFrame:

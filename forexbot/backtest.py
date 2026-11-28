@@ -6,6 +6,10 @@ Assumptions (deliberately conservative):
   * If both stop loss and take profit fall inside one candle, the stop is assumed hit first.
   * Gaps through a stop fill at the candle open (worse than the stop).
   * Open positions are closed at the session flatten time.
+  * Market fills (entries, stops, session exits) pay ``slippage_pips`` on top of the spread;
+    take-profit limit orders fill at their price.
+  * Breakeven: once price reaches +breakeven_at_r R inside a bar, the stop moves to entry
+    starting from the *next* bar (we can't know the intrabar order).
 """
 from __future__ import annotations
 
@@ -30,6 +34,8 @@ class Position:
     stop: float
     take_profit: float
     risk_amount: float
+    stop_distance: float = 0.0
+    at_breakeven: bool = False
 
 
 @dataclass
@@ -69,9 +75,17 @@ class Backtester:
 
     def run(self, data: dict[str, pd.DataFrame]) -> BacktestResult:
         bt, rk = self.cfg.backtest, self.cfg.risk
-        risk = RiskManager(rk.max_daily_loss_pct, rk.max_open_trades, rk.max_spread_pips)
+        be_r = self.cfg.strategy.breakeven_at_r
+        risk = RiskManager(rk.max_daily_loss_pct, rk.max_open_trades, rk.max_spread_pips, verbose=False)
         frames = {inst: self.strategy.compute(df) for inst, df in data.items()}
-        timeline = sorted(set().union(*(f.index for f in frames.values())))
+        timeline = pd.DatetimeIndex(sorted(set().union(*(f.index for f in frames.values()))))
+        days, entry_ok, flatten_flags = self.session.flags(timeline)
+        # Plain-Python per-instrument lookups: much faster than DataFrame.loc in the loop.
+        cols = {inst: (dict(zip(f.index, range(len(f)))), f["open"].to_numpy(), f["high"].to_numpy(),
+                       f["low"].to_numpy(), f["signal"].to_numpy(), f["stop_distance"].to_numpy(),
+                       f["tp_distance"].to_numpy(), bt.spread_pips * pip_size(inst) / 2,
+                       bt.slippage_pips * pip_size(inst))
+                for inst, f in frames.items()}
 
         balance = bt.initial_balance
         positions: dict[str, Position] = {}
@@ -93,37 +107,36 @@ class Backtester:
             ))
             del positions[pos.instrument]
 
-        for t in timeline:
-            dt = t.to_pydatetime()
-            risk.update(self.session.trading_day(dt), balance)
-            flatten = self.session.should_flatten(dt)
+        for ti, t in enumerate(timeline):
+            risk.update(days[ti], balance)
+            flatten = flatten_flags[ti]
 
-            for inst, f in frames.items():
-                if t not in f.index:
+            for inst, (pos_of, O, H, L, SIG, SD, TD, hs, slip) in cols.items():
+                i = pos_of.get(t)
+                if i is None:
                     continue
-                bar = f.loc[t]
-                hs = bt.spread_pips * pip_size(inst) / 2
-                o, h, l = bar["open"], bar["high"], bar["low"]
+                o, h, l = O[i], H[i], L[i]
 
                 # 1) Session end: close at this bar's open.
                 if inst in positions and flatten:
                     p = positions[inst]
-                    close(p, t, o - hs if p.direction > 0 else o + hs, "session_end")
+                    close(p, t, o - hs - slip if p.direction > 0 else o + hs + slip, "session_end")
 
                 # 2) Fill a pending entry at this bar's open.
                 if inst in pending:
                     direction, stop_d, tp_d = pending.pop(inst)
                     ok, _ = risk.can_open(len(positions))
-                    if ok and not flatten and self.session.in_entry_window(dt) and inst not in positions:
-                        entry = o + hs if direction > 0 else o - hs
+                    if ok and not flatten and entry_ok[ti] and inst not in positions:
+                        entry = o + hs + slip if direction > 0 else o - hs - slip
                         units = position_units(balance, rk.risk_per_trade_pct, stop_d, self._conv(inst, entry))
                         if units > 0:
+                            risk_amount = balance * rk.risk_per_trade_pct / 100
                             balance -= commission(units)
                             positions[inst] = Position(
                                 inst, direction, units, t, entry,
                                 stop=entry - direction * stop_d,
                                 take_profit=entry + direction * tp_d,
-                                risk_amount=balance * rk.risk_per_trade_pct / 100,
+                                risk_amount=risk_amount, stop_distance=stop_d,
                             )
 
                 # 3) Stop loss / take profit inside this bar.
@@ -132,23 +145,27 @@ class Backtester:
                     if p.direction > 0:  # long exits on the bid
                         bo, bl, bh = o - hs, l - hs, h - hs
                         if bo <= p.stop:
-                            close(p, t, bo, "stop_gap")
+                            close(p, t, bo - slip, "stop_gap")
                         elif bl <= p.stop:
-                            close(p, t, p.stop, "stop")
+                            close(p, t, p.stop - slip, "breakeven" if p.at_breakeven else "stop")
                         elif bh >= p.take_profit:
                             close(p, t, p.take_profit, "take_profit")
+                        elif be_r > 0 and not p.at_breakeven and bh >= p.entry_price + be_r * p.stop_distance:
+                            p.stop, p.at_breakeven = p.entry_price, True
                     else:  # short exits on the ask
                         ao, ah, al = o + hs, h + hs, l + hs
                         if ao >= p.stop:
-                            close(p, t, ao, "stop_gap")
+                            close(p, t, ao + slip, "stop_gap")
                         elif ah >= p.stop:
-                            close(p, t, p.stop, "stop")
+                            close(p, t, p.stop + slip, "breakeven" if p.at_breakeven else "stop")
                         elif al <= p.take_profit:
                             close(p, t, p.take_profit, "take_profit")
+                        elif be_r > 0 and not p.at_breakeven and al <= p.entry_price - be_r * p.stop_distance:
+                            p.stop, p.at_breakeven = p.entry_price, True
 
                 # 4) New signal at this bar's close -> fill next bar.
-                if bar["signal"] != 0 and inst not in positions:
-                    pending[inst] = (int(bar["signal"]), float(bar["stop_distance"]), float(bar["tp_distance"]))
+                if SIG[i] != 0 and inst not in positions:
+                    pending[inst] = (int(SIG[i]), float(SD[i]), float(TD[i]))
 
             equity_points.append((t, balance))
 

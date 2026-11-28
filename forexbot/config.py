@@ -21,6 +21,9 @@ class StrategyConfig:
     atr_period: int = 14
     stop_atr_mult: float = 1.5
     take_profit_atr_mult: float = 3.0
+    adx_period: int = 14
+    adx_min: float = 0.0          # 0 = off; e.g. 20 skips weak/choppy trends
+    breakeven_at_r: float = 0.0   # 0 = off; e.g. 1.0 moves stop to entry at +1R
 
 
 @dataclass
@@ -46,6 +49,7 @@ class BacktestConfig:
     account_currency: str = "USD"
     spread_pips: float = 1.0
     commission_per_100k: float = 0.0
+    slippage_pips: float = 0.2    # extra cost on market entries and stop exits
     conversion_rates: dict[str, float] = field(default_factory=dict)
 
 
@@ -62,6 +66,21 @@ class EngineConfig:
 
 
 @dataclass
+class ValidationConfig:
+    folds: int = 4
+    min_trades: int = 20          # per training window, to accept a parameter set
+    monte_carlo_runs: int = 5000
+    grid: dict[str, list] = field(default_factory=lambda: {
+        "ema_fast": [10, 20],
+        "ema_slow": [50],
+        "stop_atr_mult": [1.0, 1.5, 2.0],
+        "take_profit_atr_mult": [2.0, 3.0],
+        "adx_min": [0, 20],
+        "breakeven_at_r": [0, 1.0],
+    })
+
+
+@dataclass
 class Config:
     broker: BrokerConfig = field(default_factory=BrokerConfig)
     instruments: list[str] = field(default_factory=lambda: ["EUR_USD"])
@@ -71,6 +90,7 @@ class Config:
     session: SessionConfig = field(default_factory=SessionConfig)
     backtest: BacktestConfig = field(default_factory=BacktestConfig)
     engine: EngineConfig = field(default_factory=EngineConfig)
+    validation: ValidationConfig = field(default_factory=ValidationConfig)
 
 
 def _build(cls, data: dict | None):
@@ -110,6 +130,7 @@ def load_config(path: str | Path | None = None) -> Config:
         session=_build(SessionConfig, raw.get("session")),
         backtest=_build(BacktestConfig, raw.get("backtest")),
         engine=_build(EngineConfig, raw.get("engine")),
+        validation=_build(ValidationConfig, raw.get("validation")),
     )
     cfg.broker.api_token = os.environ.get("OANDA_API_TOKEN", cfg.broker.api_token)
     cfg.broker.account_id = os.environ.get("OANDA_ACCOUNT_ID", cfg.broker.account_id)

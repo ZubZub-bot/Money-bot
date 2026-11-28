@@ -32,8 +32,7 @@ def _broker(cfg):
         raise SystemExit(f"{exc}. Put them in a .env file (see .env.example) or export them.")
 
 
-def cmd_backtest(args) -> int:
-    cfg = load_config(args.config)
+def _load_data(args) -> dict:
     data = {}
     if args.synthetic:
         print("WARNING: synthetic random-walk data. Results say nothing about real profitability.\n")
@@ -45,12 +44,41 @@ def cmd_backtest(args) -> int:
         data[inst] = load_csv(path)
     if not data:
         raise SystemExit("Provide --data INSTRUMENT=file.csv (see `fetch`) or --synthetic")
+    return data
 
+
+def cmd_backtest(args) -> int:
+    cfg = load_config(args.config)
+    data = _load_data(args)
     result = Backtester(cfg).run(data)
     print(json.dumps(result.stats, indent=2))
     if args.trades_out:
         result.trades_frame().to_csv(args.trades_out, index=False)
         print(f"Trades written to {args.trades_out}")
+    return 0
+
+
+def cmd_validate(args) -> int:
+    from .validate import walk_forward
+
+    cfg = load_config(args.config)
+    if args.folds:
+        cfg.validation.folds = args.folds
+    data = _load_data(args)
+    def progress(msg, frac):
+        if msg.startswith("Fold") and "testing" in msg:
+            return
+        print(f"[{frac:5.0%}] {msg}")
+
+    report = walk_forward(cfg, data, progress)
+    print("\nPer-fold (parameters chosen on the past, scored on the next period):")
+    for fr in report.folds:
+        print(f"  fold {fr.fold}: {fr.test_start:%Y-%m-%d} -> {fr.test_end:%Y-%m-%d}  "
+              f"in-sample {fr.train_avg_r:+.3f}R  out-of-sample {fr.test_avg_r:+.3f}R "
+              f"over {fr.test_trades} trades  params={fr.params}")
+    print("\nOut-of-sample summary:", json.dumps(report.summary, indent=2))
+    print("Monte Carlo:", json.dumps(report.monte_carlo, indent=2))
+    print("\nVERDICT:", report.verdict)
     return 0
 
 
@@ -98,6 +126,13 @@ def main(argv: list[str] | None = None) -> int:
     b.add_argument("--days", type=int, default=60, help="days of synthetic data")
     b.add_argument("--trades-out", help="write individual trades to CSV")
     b.set_defaults(func=cmd_backtest)
+
+    v = sub.add_parser("validate", help="Walk-forward test + Monte Carlo: is there a real edge?")
+    v.add_argument("--data", action="append", metavar="INST=CSV")
+    v.add_argument("--synthetic", action="store_true")
+    v.add_argument("--days", type=int, default=120)
+    v.add_argument("--folds", type=int, help="override validation.folds")
+    v.set_defaults(func=cmd_validate)
 
     f = sub.add_parser("fetch", help="Download historical candles from OANDA to CSV")
     f.add_argument("--instrument", action="append", help="default: instruments from config")

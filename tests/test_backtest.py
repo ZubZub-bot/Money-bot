@@ -31,6 +31,7 @@ def bars(rows, start="2025-01-06 08:00"):
 def make_cfg(spread=0.0):
     cfg = Config()
     cfg.backtest.spread_pips = spread
+    cfg.backtest.slippage_pips = 0.0
     cfg.risk.risk_per_trade_pct = 1.0
     return cfg
 
@@ -91,3 +92,28 @@ def test_full_backtest_runs_on_synthetic_data():
     assert res.stats["final_balance"] == pytest.approx(res.equity.iloc[-1], abs=0.01)
     for t in res.trades:  # every trade exits same day, inside the session rules
         assert t.exit_time.date() == t.entry_time.date() or t.reason == "end_of_data"
+
+
+def test_slippage_costs_money():
+    df = bars([
+        (1.1000, 1.1001, 1.0999, 1.1000),
+        (1.1000, 1.1001, 1.0985, 1.1000),   # stop hit
+    ])
+    cfg = make_cfg()
+    cfg.backtest.slippage_pips = 0.5
+    t = Backtester(cfg, ScriptedStrategy({0: LONG})).run({"EUR_USD": df}).trades[0]
+    assert t.entry_price == pytest.approx(1.10005)
+    assert t.exit_price == pytest.approx(1.09905 - 0.00005)
+    assert t.pnl < -100
+
+
+def test_breakeven_stop_moves_next_bar():
+    df = bars([
+        (1.1000, 1.1001, 1.0999, 1.1000),
+        (1.1000, 1.1012, 1.0998, 1.1010),   # fill 1.1000, reaches +1.2R -> stop to entry
+        (1.1010, 1.1011, 1.0995, 1.0996),   # falls back: out at breakeven, not -1R
+    ])
+    cfg = make_cfg()
+    cfg.strategy.breakeven_at_r = 1.0
+    t = Backtester(cfg, ScriptedStrategy({0: LONG}, stop=0.0010, tp=0.0030)).run({"EUR_USD": df}).trades[0]
+    assert t.reason == "breakeven" and t.pnl == pytest.approx(0.0, abs=1e-6)

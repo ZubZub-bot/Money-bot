@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 
 from forexbot.config import Config, SessionConfig, StrategyConfig
-from forexbot.indicators import atr, ema, rsi
+from forexbot.indicators import adx, atr, ema, rsi
 from forexbot.risk import (RiskManager, pip_size, position_units, price_precision,
                            quote_to_account_rate)
 from forexbot.session import TradingSession
@@ -108,3 +108,21 @@ def test_strategy_has_no_lookahead():
     cut = 1500
     partial = strat.compute(df.iloc[:cut])["signal"]
     assert (full.iloc[:cut].values == partial.values).all()
+
+
+def test_adx_high_in_trend_low_in_chop():
+    n = 200
+    trend = pd.DataFrame({"close": np.linspace(1, 2, n)})
+    trend["high"], trend["low"] = trend["close"] + 0.001, trend["close"] - 0.001
+    chop_c = 1 + 0.01 * np.tile([1, -1], n // 2)
+    chop = pd.DataFrame({"close": chop_c, "high": chop_c + 0.005, "low": chop_c - 0.005})
+    assert adx(trend, 14).iloc[-1] > 50
+    assert adx(chop, 14).iloc[-1] < 20
+
+
+def test_adx_filter_reduces_signals():
+    from forexbot.data import synthetic_candles
+    df = synthetic_candles(days=20)
+    base = EmaRsiStrategy(StrategyConfig()).compute(df)["signal"].abs().sum()
+    filt = EmaRsiStrategy(StrategyConfig(adx_min=25)).compute(df)["signal"].abs().sum()
+    assert 0 <= filt < base

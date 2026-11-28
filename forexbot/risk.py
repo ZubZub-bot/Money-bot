@@ -54,7 +54,9 @@ def position_units(balance: float, risk_pct: float, stop_distance: float, quote_
 class RiskManager:
     """Daily loss circuit breaker and open-trade cap."""
 
-    def __init__(self, max_daily_loss_pct: float, max_open_trades: int, max_spread_pips: float):
+    def __init__(self, max_daily_loss_pct: float, max_open_trades: int, max_spread_pips: float,
+                 verbose: bool = True):
+        self.verbose = verbose  # backtests pass False to avoid flooding the log
         self.max_daily_loss_pct = max_daily_loss_pct
         self.max_open_trades = max_open_trades
         self.max_spread_pips = max_spread_pips
@@ -67,13 +69,14 @@ class RiskManager:
             self.day = today
             self.day_start_equity = equity
             if self.halted:
-                log.info("New trading day %s: daily loss halt reset", today)
+                log.log(logging.INFO if self.verbose else logging.DEBUG, "New trading day %s: daily loss halt reset", today)
             self.halted = False
         if not self.halted and self.day_start_equity > 0:
             loss_pct = (self.day_start_equity - equity) / self.day_start_equity * 100
             if loss_pct >= self.max_daily_loss_pct:
                 self.halted = True
-                log.warning(
+                log.log(
+                    logging.WARNING if self.verbose else logging.DEBUG,
                     "Daily loss limit hit (%.2f%% >= %.2f%%): no new trades today",
                     loss_pct, self.max_daily_loss_pct,
                 )

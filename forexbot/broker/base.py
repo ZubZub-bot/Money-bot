@@ -30,6 +30,7 @@ class OpenTrade:
     price: float
     unrealized_pl: float
     tag: str | None = None
+    stop_loss: float | None = None
 
 
 class Broker(ABC):
@@ -53,3 +54,6 @@ class Broker(ABC):
 
     @abstractmethod
     def close_trade(self, trade_id: str) -> dict: ...
+
+    @abstractmethod
+    def set_stop_loss(self, trade_id: str, instrument: str, price: float) -> dict: ...

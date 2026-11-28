@@ -36,6 +36,10 @@ class FakeBroker(Broker):
         self.trades.append(OpenTrade(str(len(self.orders)), instrument, units, 1.1, 0.0, tag))
         return {"orderFillTransaction": {"price": "1.1001", "tradeOpened": {"tradeID": "1"}}}
 
+    def set_stop_loss(self, trade_id, instrument, price):
+        self.stops = getattr(self, "stops", []) + [(trade_id, price)]
+        return {}
+
     def close_trade(self, trade_id):
         self.closed.append(trade_id)
         self.trades = [t for t in self.trades if t.id != trade_id]
@@ -170,3 +174,15 @@ def test_oanda_account_and_order_flow():
     assert kw["json"]["order"]["units"] == "100"
     with pytest.raises(Exception, match="MARKET_HALTED"):
         b.market_order("EUR_USD", 100, 1.09, 1.12, "forexbot")
+
+
+def test_breakeven_moves_stop_once_in_profit():
+    b = FakeBroker(candles_ending())
+    eng = engine(b, signal=False)
+    eng.cfg.strategy.breakeven_at_r = 1.0
+    # long from 1.0990 with stop 1.0980 (10 pips risk); bid is 1.1000 = +1R
+    b.trades = [OpenTrade("7", "EUR_USD", 1000, 1.0990, 0, BOT_TAG, stop_loss=1.0980),
+                OpenTrade("8", "EUR_USD", 1000, 1.0995, 0, BOT_TAG, stop_loss=1.0980),   # only +0.33R
+                OpenTrade("9", "EUR_USD", 1000, 1.0990, 0, BOT_TAG, stop_loss=1.0990)]   # already moved
+    eng.step()
+    assert b.stops == [("7", 1.0990)]
