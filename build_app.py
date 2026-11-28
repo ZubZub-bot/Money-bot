@@ -6,6 +6,8 @@
 Output: dist/MoneyBot.exe (Windows), dist/MoneyBot.app (macOS) or dist/MoneyBot (Linux).
 Build on the operating system you want to run it on.
 """
+import os
+
 import PyInstaller.__main__
 
 PyInstaller.__main__.run([
@@ -15,6 +17,8 @@ PyInstaller.__main__.run([
     "--windowed",          # no console window
     "--noconfirm",
     "--clean",
+    "--add-data", f"forexbot/fonts{os.pathsep}forexbot/fonts",   # bundled IBM Plex fonts
+    "--hidden-import", "forexbot.theme",
     "--hidden-import", "forexbot.engine",
     "--hidden-import", "forexbot.validate",
     "--hidden-import", "forexbot.broker.oanda",

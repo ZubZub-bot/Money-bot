@@ -38,6 +38,12 @@ python -m forexbot.gui        # or double-click MoneyBot.pyw
 | **Validate** | Walk-forward test and Monte Carlo, ending in a plain-English verdict on whether there is a real edge (see below) |
 | **Trade** | Start or stop the bot (dry run, or real orders), see live balance and open trades, read the activity log, and use the *Close all bot trades now* button |
 
+Across the top of every page, a 24-hour band shows the Tokyo, London and
+New York sessions, the bot's own entry window, and the current time. It also
+says whether the bot can open trades right now. The app ships with the IBM
+Plex fonts (SIL Open Font License, see `forexbot/fonts/`), so it looks the
+same on every computer.
+
 The app keeps its files in `~/MoneyBot/`: `config.yaml`, `.env` (your
 credentials, never uploaded), `data/` and `logs/`. Starting a live
 (real-money) account asks for confirmation first.
