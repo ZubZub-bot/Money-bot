@@ -57,3 +57,12 @@ class Broker(ABC):
 
     @abstractmethod
     def set_stop_loss(self, trade_id: str, instrument: str, price: float) -> dict: ...
+
+    # Used by the portfolio (factor) engine; optional for other brokers.
+    def market_order_simple(self, instrument: str, units: int, tag: str,
+                            stop_loss: float | None = None) -> dict:
+        raise NotImplementedError
+
+    def get_financing(self, instruments: list[str]) -> dict[str, tuple[float, float]]:
+        """{instrument: (long_rate, short_rate)} as yearly decimals, fees included."""
+        raise NotImplementedError

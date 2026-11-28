@@ -103,6 +103,29 @@ class OandaBroker(Broker):
             raise OandaError(f"Order for {instrument} cancelled: {reason}")
         return resp
 
+    def market_order_simple(self, instrument: str, units: int, tag: str,
+                            stop_loss: float | None = None) -> dict:
+        order = {"type": "MARKET", "instrument": instrument, "units": str(int(units)),
+                 "timeInForce": "FOK", "positionFill": "DEFAULT",
+                 "tradeClientExtensions": {"tag": tag, "comment": "forexbot portfolio"}}
+        if stop_loss is not None:
+            order["stopLossOnFill"] = {"price": f"{stop_loss:.{price_precision(instrument)}f}",
+                                       "timeInForce": "GTC"}
+        resp = self._request("POST", f"/v3/accounts/{self.account_id}/orders", json={"order": order}, retries=1)
+        if "orderCancelTransaction" in resp:
+            raise OandaError(f"Order for {instrument} cancelled: {resp['orderCancelTransaction'].get('reason')}")
+        return resp
+
+    def get_financing(self, instruments: list[str]) -> dict[str, tuple[float, float]]:
+        data = self._request("GET", f"/v3/accounts/{self.account_id}/instruments",
+                             params={"instruments": ",".join(instruments)})
+        out = {}
+        for ins in data.get("instruments", []):
+            fin = ins.get("financing") or {}
+            if "longRate" in fin and "shortRate" in fin:
+                out[ins["name"]] = (float(fin["longRate"]), float(fin["shortRate"]))
+        return out
+
     def close_trade(self, trade_id: str) -> dict:
         return self._request("PUT", f"/v3/accounts/{self.account_id}/trades/{trade_id}/close", retries=1)
 

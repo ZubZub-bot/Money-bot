@@ -7,6 +7,9 @@ from pathlib import Path
 
 import yaml
 
+# Where the app keeps config, credentials, data, evidence and logs.
+APP_DIR = Path(os.environ.get("MONEYBOT_HOME", Path.home() / "MoneyBot"))
+
 
 @dataclass
 class StrategyConfig:
@@ -81,6 +84,28 @@ class ValidationConfig:
 
 
 @dataclass
+class FactorConfig:
+    strategy: str = "combined"
+    target_vol: float = 0.10          # annual portfolio volatility target
+    max_gross_leverage: float = 3.0   # sum of |exposures|
+    max_pair_exposure: float = 1.0    # per currency, x equity
+    vol_halflife_days: int = 40       # EWMA volatility / covariance
+    trend_lookbacks_months: list[int] = field(default_factory=lambda: [12])
+    carry_n: int = 2                  # longs and shorts in carry / value
+    carry_vol_spike: float = 1.5      # halve carry when 1m vol > this x 1y median
+    value_years: int = 5
+    financing_fee: float = 0.025      # broker admin fee per year on each side (OANDA example)
+    spread_pips: dict[str, float] = field(default_factory=lambda: {
+        "EUR_USD": 1.0, "GBP_USD": 1.5, "USD_JPY": 1.2, "USD_CHF": 1.8,
+        "AUD_USD": 1.4, "NZD_USD": 2.0, "USD_CAD": 1.8})
+    slippage_pips: float = 0.3
+    rebalance_threshold: float = 0.15  # skip trades smaller than 15% of the position
+    drawdown_alpha: float = 0.8        # Grossman-Zhou: exposure shrinks as equity nears 80% of peak
+    drawdown_window_days: int = 252    # peak = trailing 1-year high, so the brake can't stick forever
+    cost_multiplier: float = 1.0       # for stress tests
+
+
+@dataclass
 class Config:
     broker: BrokerConfig = field(default_factory=BrokerConfig)
     instruments: list[str] = field(default_factory=lambda: ["EUR_USD"])
@@ -91,6 +116,7 @@ class Config:
     backtest: BacktestConfig = field(default_factory=BacktestConfig)
     engine: EngineConfig = field(default_factory=EngineConfig)
     validation: ValidationConfig = field(default_factory=ValidationConfig)
+    portfolio: FactorConfig = field(default_factory=FactorConfig)
 
 
 def _build(cls, data: dict | None):
@@ -131,6 +157,7 @@ def load_config(path: str | Path | None = None, env_path: str | Path = ".env") -
         backtest=_build(BacktestConfig, raw.get("backtest")),
         engine=_build(EngineConfig, raw.get("engine")),
         validation=_build(ValidationConfig, raw.get("validation")),
+        portfolio=_build(FactorConfig, raw.get("portfolio")),
     )
     cfg.broker.api_token = os.environ.get("OANDA_API_TOKEN", cfg.broker.api_token)
     cfg.broker.account_id = os.environ.get("OANDA_ACCOUNT_ID", cfg.broker.account_id)

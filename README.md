@@ -22,6 +22,60 @@ controls that are always on.
 | **Safety** | Only touches trades tagged `forexbot`, so your manual trades are left alone. A live account needs an explicit `--i-accept-the-risk` flag. `--dry-run` logs orders without sending them. |
 | **Backtester** (`forexbot/backtest.py`) | Bar-by-bar with conservative fills: entry on the next bar's open, spread applied, stop assumed hit first when the stop and target fall in the same bar, and gaps fill at the worse price. |
 
+## Evidence-based strategies (start here)
+
+`reports/Evidence based forex strategies.md` reviews the published research on which FX
+strategies make money after costs (notes in `research_notes/`). In short, the research
+found no intraday approach that survives a retail spread. The slow factors have decades
+of evidence:
+
+| Strategy | Rule | Rebalances |
+|---|---|---|
+| **Trend** | Long currencies with a positive 12-month total return, short negative ones (Moskowitz, Ooi & Pedersen 2012) | monthly |
+| **Carry** | Long the 2 highest-rate currencies, short the 2 lowest, only if they still earn after the broker's fee (Lustig et al. 2011); halved when FX volatility spikes | monthly |
+| **Value** | Long the 2 cheapest, short the 2 dearest on the 5-year change in real exchange rate (Asness et al. 2013) | monthly |
+| **Combined** | Equal-risk blend of all three, the research's recommendation | monthly |
+| Session *(experimental)* | EUR/USD: short 03:00–09:00 and long 11:00–15:00 New York time (Breedon & Ranaldo 2013) | intraday |
+
+All strategies trade the seven USD majors. They share one risk layer:
+- a 10% annual volatility target;
+- at most 3× gross leverage;
+- a drawdown brake that cuts exposure as equity falls toward 80% of its one-year high;
+- a wide 3×ATR emergency stop on new positions.
+
+**Testing on real data** uses free Federal Reserve (FRED) data from 2001 to today:
+daily exchange rates, interest rates and inflation. A strategy may send real orders only
+if it passes all five checks:
+1. The deflated Sharpe probability is at least 95%, so the edge is unlikely to be luck,
+   even after allowing for how many variants were tried.
+2. It is still profitable at double trading costs.
+3. It is profitable in at least 3 of 4 sub-periods.
+4. It is profitable over the last 5 years.
+5. Its worst drawdown is under 35%.
+
+Results from 2001 to November 2026 depend almost entirely on the broker's **financing
+fee**:
+
+| Fee per year | Trend | Carry | Value | Combined |
+|---|---|---|---|---|
+| 0.5% | Sharpe +0.07, paper only | **+0.36, passes** | +0.23, paper only | **+0.48, passes** (+3.5%/yr, −21% worst drawdown) |
+| 2.5% (OANDA's published example) | −0.32 | +0.13 | −0.36 | −0.07, paper only |
+
+The fee is charged on every open position, every day, and it turns a modest edge into a
+loss. Check your broker's real rate before trading. The live engine reads OANDA's actual
+financing rates and refuses real orders if they are higher than the rate the strategy
+passed with. Expect live results to be about half the backtest: a Sharpe near 0.25, or
+roughly +2% a year at 10% volatility, with long flat stretches. This is not a get-rich
+strategy, and nothing here is guaranteed.
+
+```bash
+python -m forexbot research --fee 0.5                       # test all four (downloads FRED data)
+python -m forexbot run --strategy combined --dry-run        # see what it would hold this month
+python -m forexbot run --strategy combined                  # real orders, only if it passed
+```
+
+In the app, use the **Strategies** page to test them, then pick one on the **Trade** page.
+
 ## Desktop app (GUI)
 
 Everything below is also available in a point-and-click app:

@@ -58,3 +58,9 @@ validation:                    # `validate` command: walk-forward test + Monte C
     take_profit_atr_mult: [2.0, 3.0]
     adx_min: [0, 20]
     breakeven_at_r: [0, 1.0]
+
+portfolio:                     # evidence-based monthly strategies (research / run --strategy)
+  target_vol: 0.10             # annual portfolio volatility target
+  max_gross_leverage: 3.0
+  financing_fee: 0.025         # YOUR broker's financing fee per side, per year (decisive!)
+  drawdown_alpha: 0.8          # cut exposure as equity nears 80% of its 1-year high

@@ -16,17 +16,18 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from zoneinfo import ZoneInfo
 
+import pandas as pd
 import yaml
 
 from . import theme as T
-from .config import (BacktestConfig, Config, EngineConfig, RiskConfig, SessionConfig,
+from .config import (APP_DIR, BacktestConfig, Config, EngineConfig, RiskConfig, SessionConfig,
                      StrategyConfig, load_config, save_config, save_env)
 
-APP_DIR = Path.home() / "MoneyBot"
 CONFIG_PATH = APP_DIR / "config.yaml"
 ENV_PATH = APP_DIR / ".env"
 DATA_DIR = APP_DIR / "data"
 LOG_DIR = APP_DIR / "logs"
+EVIDENCE_DIR = APP_DIR / "evidence"
 
 log = logging.getLogger("forexbot.gui")
 
@@ -80,12 +81,23 @@ PAGES = [  # key, nav label, header title, header description
     ("data", "Price data", "Price data", "History the backtest and validation run on."),
     ("backtest", "Backtest", "Backtest", "How the current settings would have traded the past."),
     ("validate", "Validate", "Validate", "Whether the strategy holds up on data it was not tuned on."),
+    ("strategies", "Strategies", "Strategies",
+     "Approaches with published evidence, tested on 25 years of real data."),
     ("trade", "Trade", "Trade", "Run the bot against your OANDA account."),
 ]
 
 # Market sessions in their own cities' local time (DST handled by zoneinfo).
 MARKETS = [("Tokyo", "Asia/Tokyo", 9, 18), ("London", "Europe/London", 8, 17),
            ("New York", "America/New_York", 8, 17)]
+
+STRATEGY_CHOICES = {  # Trade page label -> engine key
+    "Trend + carry + value, monthly": "combined",
+    "Trend following, monthly": "trend",
+    "Carry, monthly": "carry",
+    "Value, monthly": "value",
+    "Intraday EMA/RSI day trader": "intraday",
+}
+BOT_TAGS = ("forexbot", "forexbot-factor")
 
 VERDICTS = {  # prefix -> (headline, accent, tint)
     "PROMISING": ("Promising, not guaranteed", T.PROFIT, T.PROFIT_TINT),
@@ -256,9 +268,11 @@ class SessionBand(tk.Canvas):
 class EquityChart(tk.Canvas):
     """Equity curve with a tinted area, start-balance reference and end label."""
 
-    def __init__(self, parent, fonts: T.Fonts, **kw):
+    def __init__(self, parent, fonts: T.Fonts, empty=("No backtest yet",
+                 "Run one to see how the balance would have moved."), **kw):
         super().__init__(parent, background=T.PAPER, highlightthickness=0, **kw)
         self.fonts = fonts
+        self.empty = empty
         self.series = None
         self.baseline = None
         self.bind("<Configure>", lambda e: self.redraw())
@@ -273,9 +287,8 @@ class EquityChart(tk.Canvas):
         if w < 80 or h < 60:
             return
         if self.series is None or len(self.series) < 2:
-            self.create_text(w / 2, h / 2 - 8, text="No backtest yet", font=self.fonts.section, fill=T.INK)
-            self.create_text(w / 2, h / 2 + 14, text="Run one to see how the balance would have moved.",
-                             font=self.fonts.body, fill=T.MUTED)
+            self.create_text(w / 2, h / 2 - 8, text=self.empty[0], font=self.fonts.section, fill=T.INK)
+            self.create_text(w / 2, h / 2 + 14, text=self.empty[1], font=self.fonts.body, fill=T.MUTED)
             return
         values = self.series.to_numpy(dtype=float)
         base = self.baseline if self.baseline is not None else values[0]
@@ -301,7 +314,7 @@ class EquityChart(tk.Canvas):
         area = [xs[0], y(base)] + pts + [xs[-1], y(base)]
         self.create_polygon(*area, fill=T.blend(line_color, T.PAPER, 0.88), outline="")
         self.create_line(left, y(base), left + pw, y(base), fill=T.MUTED, dash=(2, 3))
-        self.create_text(left + 4, y(base) - 9, text=f"Start {base:,.0f}", anchor="w", fill=T.MUTED,
+        self.create_text(left + pw - 4, y(base) + 9, text=f"Start {base:,.0f}", anchor="e", fill=T.MUTED,
                          font=self.fonts.small)
         self.create_line(*pts, fill=line_color, width=2)
         self.create_oval(xs[-1] - 3, ys[-1] - 3, xs[-1] + 3, ys[-1] + 3, fill=line_color, outline="")
@@ -377,7 +390,7 @@ class MoneyBotApp(tk.Tk):
         self.pages: dict[str, ttk.Frame] = {}
         builders = {"settings": self._build_settings, "data": self._build_data,
                     "backtest": self._build_backtest, "validate": self._build_validate,
-                    "trade": self._build_trade}
+                    "strategies": self._build_strategies, "trade": self._build_trade}
         for key, *_ in PAGES:
             page = ttk.Frame(self.content)
             builders[key](page)
@@ -399,7 +412,7 @@ class MoneyBotApp(tk.Tk):
         side.pack(side="left", fill="y")
         side.pack_propagate(False)
         ttk.Label(side, text="Money-bot", style="Brand.TLabel").pack(anchor="w", padx=18, pady=(22, 0))
-        ttk.Label(side, text="Forex day trader", style="SideMuted.TLabel").pack(anchor="w", padx=18,
+        ttk.Label(side, text="Forex trading bot", style="SideMuted.TLabel").pack(anchor="w", padx=18,
                                                                                  pady=(0, 22))
         self.nav = {}
         for key, label, *_ in PAGES:
@@ -666,6 +679,8 @@ class MoneyBotApp(tk.Tk):
             var.set(_fmt(value))
             self.form[(attr, name)] = (var, value)
         self._refresh_validation_form()
+        if hasattr(self, "fee_var"):
+            self.fee_var.set(f"{self.cfg.portfolio.financing_fee * 100:g}")
         self.band.redraw()
 
     def apply_form(self) -> Config:
@@ -686,6 +701,11 @@ class MoneyBotApp(tk.Tk):
                 label = HELP.get(name, (name,))[0]
                 raise ValueError(f"“{label}” needs a valid value; it is set to {var.get()!r}.") from None
         self._apply_validation_form()
+        if hasattr(self, "fee_var"):
+            try:
+                cfg.portfolio.financing_fee = float(self.fee_var.get()) / 100
+            except ValueError:
+                raise ValueError("The financing fee must be a number, such as 2.5.") from None
         # Let the real classes validate the combination.
         from .session import TradingSession
         from .strategy import EmaRsiStrategy
@@ -1060,8 +1080,147 @@ class MoneyBotApp(tk.Tk):
         merged = {**rep.summary, **rep.monte_carlo}
         _rows(self.val_tree, [((label, merged[k]), ()) for k, label in names if k in merged])
 
+    # ----------------------------------------------------------------- strategies page
+    def _build_strategies(self, page):
+        ttk.Label(page, wraplength=780, justify="left", text=(
+            "These come from published research on what has made money in currency markets after costs. "
+            "They rebalance once a month: the research found no intraday approach that survives a retail "
+            "spread. Each is tested on Federal Reserve data from 2001 on, and only a strategy that passes "
+            "every check may trade real money.")).pack(anchor="w")
+
+        row = ttk.Frame(page)
+        row.pack(fill="x", pady=(14, 0))
+        ttk.Label(row, text="Your broker's financing fee, % a year").pack(side="left")
+        self.fee_var = tk.StringVar(value=f"{self.cfg.portfolio.financing_fee * 100:g}")
+        ttk.Entry(row, textvariable=self.fee_var, width=6).pack(side="left", padx=(10, 12))
+        ttk.Label(row, style="Muted.TLabel", wraplength=430, justify="left", text=(
+            "Charged on every open position, every day. OANDA's published example is 2.5%. "
+            "It decides whether these strategies are worth trading, so check yours.")).pack(side="left")
+        ttk.Button(row, text="Test on real data", style="Primary.TButton", command=self.run_research
+                   ).pack(side="right")
+
+        frame, self.strat_tree = _table(
+            page, ("Strategy", "Verdict", "Sharpe", "Expect live", "Per year", "Worst drawdown", "Last 5 years"),
+            {"Strategy": 200, "Verdict": 110, "Sharpe": 70, "Expect live": 90, "Per year": 80,
+             "Worst drawdown": 110, "Last 5 years": 100}, height=4, text_cols=2)
+        frame.pack(fill="x", pady=(14, 0))
+        self.strat_tree.bind("<<TreeviewSelect>>", lambda e: self._show_strategy_detail())
+
+        lower = ttk.Frame(page)
+        lower.pack(fill="both", expand=True, pady=(14, 0))
+        self.strat_chart = EquityChart(lower, self.fonts, height=220, empty=(
+            "Not tested yet", "Test on real data to see how 10,000 would have grown."))
+        self.strat_chart.pack(side="left", fill="both", expand=True)
+        self.strat_detail = ttk.Frame(lower, width=330)
+        self.strat_detail.pack(side="right", fill="y", padx=(20, 0))
+        self.strat_detail.pack_propagate(False)
+        self.research: dict[str, dict] = {}
+        self._load_saved_research()
+
+    def _load_saved_research(self):
+        from .evidence import load_verdict
+        for key in ("combined", "trend", "carry", "value"):
+            rep = load_verdict(EVIDENCE_DIR, key)
+            if rep:
+                self.research[key] = rep
+        self._render_research()
+
+    def _render_research(self):
+        from .evidence import STRATEGY_INFO
+        rows, iids = [], []
+        for key in ("combined", "trend", "carry", "value"):
+            name = STRATEGY_INFO[key][0]
+            rep = self.research.get(key)
+            if rep:
+                m = rep["metrics"]
+                verdict = "Passed" if rep["approved"] else "Paper only"
+                rows.append(((name, verdict, f"{m['sharpe']:+.2f}", f"{rep['expected_live_sharpe']:+.2f}",
+                              f"{m['cagr_pct']:+.1f}%", f"{m['max_drawdown_pct']:.0f}%",
+                              f"{rep['sharpe_last_5y']:+.2f}"), ()))
+            else:
+                rows.append(((name, "Not tested", "—", "—", "—", "—", "—"), ()))
+            iids.append(key)
+        _rows(self.strat_tree, rows, iids=iids)
+        if self.research and not self.strat_tree.selection():
+            self.strat_tree.selection_set(next(k for k in iids if k in self.research))
+        self._show_strategy_detail()
+        if hasattr(self, "strategy_var"):
+            self._strategy_hint()
+
+    def _show_strategy_detail(self):
+        from .evidence import STRATEGY_INFO
+        for w in self.strat_detail.winfo_children():
+            w.destroy()
+        sel = self.strat_tree.selection()
+        key = sel[0] if sel else "combined"
+        rep = self.research.get(key)
+        name, about = STRATEGY_INFO[key]
+        ttk.Label(self.strat_detail, text=name, style="Section.TLabel").pack(anchor="w")
+        ttk.Label(self.strat_detail, text=about, style="Muted.TLabel", wraplength=320, justify="left"
+                  ).pack(anchor="w", pady=(2, 10))
+        if not rep:
+            self.strat_chart.plot(None)
+            ttk.Label(self.strat_detail, text="Not tested yet. Select Test on real data.", wraplength=320
+                      ).pack(anchor="w")
+            return
+        eq = pd.Series(rep["equity_monthly"])
+        eq.index = pd.to_datetime(eq.index)
+        self.strat_chart.plot(eq * 10_000, 10_000)
+        color = T.PROFIT if rep["approved"] else T.CAUTION
+        verdict = "Passed: may trade real money" if rep["approved"] else "Paper only: dry runs only"
+        tk.Label(self.strat_detail, text=verdict, font=self.fonts.body_strong, foreground=color,
+                 background=T.PAPER, anchor="w").pack(anchor="w")
+        for check, ok in rep["checks"].items():
+            line = tk.Frame(self.strat_detail, background=T.PAPER)
+            line.pack(anchor="w", fill="x", pady=1)
+            tk.Label(line, text="Pass" if ok else "Fail", width=4, anchor="w", font=self.fonts.small,
+                     foreground=T.PROFIT if ok else T.LOSS, background=T.PAPER).pack(side="left")
+            tk.Label(line, text=check, font=self.fonts.small, foreground=T.INK, background=T.PAPER,
+                     anchor="w", justify="left", wraplength=280).pack(side="left")
+        fees = ", ".join(f"{float(k):.1%}: {v:+.2f}" for k, v in rep["sharpe_by_financing_fee"].items())
+        ttk.Label(self.strat_detail, style="Muted.TLabel", wraplength=320, justify="left", text=(
+            f"Tested {rep['tested_at'][:10]} with a {rep['financing_fee']:.1%} fee. "
+            f"Sharpe at other fees: {fees}. Growth of 10,000 shown; expect live results about half "
+            f"as good.")).pack(anchor="w", pady=(10, 0))
+
+    def run_research(self):
+        def task(progress):
+            from dataclasses import replace
+
+            from .evidence import evaluate
+            from .sources import research_dataset
+            progress("Downloading 25 years of data from the Federal Reserve…", 0.02)
+            data = research_dataset(APP_DIR / "fred")
+            out = {}
+            for i, key in enumerate(("combined", "trend", "carry", "value")):
+                progress(f"Testing {key} ({i + 1} of 4)…", 0.1 + 0.22 * i)
+                out[key] = evaluate(key, data, replace(self.cfg.portfolio, strategy=key),
+                                    evidence_dir=EVIDENCE_DIR)
+            return out
+
+        def done(out):
+            self.research.update(out)
+            self.save_settings(quiet=True)   # the live engine checks these exact settings
+            self._render_research()
+            passed = [k for k, r in out.items() if r["approved"]]
+            self.status.set(f"Tested 4 strategies: {len(passed)} passed" + (f" ({', '.join(passed)})"
+                                                                              if passed else ""))
+
+        self.run_task("Testing strategies on real data", task, done)
+
     # ----------------------------------------------------------------- trade page
     def _build_trade(self, page):
+        pick = ttk.Frame(page)
+        pick.pack(fill="x", pady=(0, 12))
+        ttk.Label(pick, text="Strategy").pack(side="left")
+        self.strategy_var = tk.StringVar(value=next(iter(STRATEGY_CHOICES)))
+        ttk.Combobox(pick, textvariable=self.strategy_var, values=list(STRATEGY_CHOICES), state="readonly",
+                     width=30).pack(side="left", padx=(10, 12))
+        self.strategy_hint = ttk.Label(pick, style="Muted.TLabel")
+        self.strategy_hint.pack(side="left")
+        self.strategy_var.trace_add("write", lambda *_: self._strategy_hint())
+        self._strategy_hint()
+
         top = ttk.Frame(page)
         top.pack(fill="x")
         self.mode_var = tk.StringVar(value="dry")
@@ -1108,6 +1267,20 @@ class MoneyBotApp(tk.Tk):
         self.log_text.tag_configure("ERROR", foreground="#F2A39C")
         self._append_log("Nothing yet. Start the bot to see what it does.", logging.INFO, placeholder=True)
 
+    def _strategy_key(self) -> str:
+        return STRATEGY_CHOICES[self.strategy_var.get()]
+
+    def _strategy_hint(self):
+        key = self._strategy_key()
+        if key == "intraday":
+            text = "Checks every few seconds during trading hours. The research found no evidence it beats costs."
+        else:
+            rep = self.research.get(key)
+            text = ("Rebalances on the first trading day of each month. " +
+                    ("Passed testing." if rep and rep["approved"] else
+                     "Paper only: it hasn't passed testing." if rep else "Not tested yet: see Strategies."))
+        self.strategy_hint.configure(text=text)
+
     def _mode_hint(self):
         self.mode_hint.configure(text="Logs what it would trade. No orders are sent."
                                  if self.mode_var.get() == "dry" else
@@ -1146,9 +1319,28 @@ class MoneyBotApp(tk.Tk):
                 "Start live trading?", icon="warning")
             if not ok:
                 return
+        key = self._strategy_key()
         try:
-            from .engine import TradingEngine
-            self.engine = TradingEngine(self.cfg, self._make_broker(), dry_run=dry)
+            if key == "intraday":
+                from .engine import TradingEngine
+                self.engine = TradingEngine(self.cfg, self._make_broker(), dry_run=dry)
+            else:
+                from dataclasses import replace
+
+                from .evidence import may_trade_real_money
+                from .portfolio_engine import PortfolioEngine
+                fcfg = replace(self.cfg.portfolio, strategy=key)
+                if not dry:
+                    ok, reason = may_trade_real_money(EVIDENCE_DIR, key, fcfg)
+                    if not ok:
+                        messagebox.showwarning(
+                            "Real orders not allowed",
+                            f"This strategy can't send real orders because {reason}.\n\n"
+                            "Run it as a dry run, or test it on the Strategies page.")
+                        return
+                self.engine = PortfolioEngine(self._make_broker(), key, fcfg, APP_DIR / "state", EVIDENCE_DIR,
+                                              APP_DIR / "fred", dry_run=dry,
+                                              poll_seconds=max(60, self.cfg.engine.poll_seconds))
         except Exception as exc:
             messagebox.showerror("Bot not started", str(exc))
             return
@@ -1174,7 +1366,7 @@ class MoneyBotApp(tk.Tk):
             try:
                 broker = broker or self._make_broker()
                 acct = broker.get_account()
-                trades = [t for t in broker.get_open_trades() if t.tag == "forexbot"]
+                trades = [t for t in broker.get_open_trades() if t.tag in BOT_TAGS]
                 self.events.put(("account", acct, trades))
             except Exception as exc:
                 log.warning("Couldn't refresh the account: %s", exc)
@@ -1183,7 +1375,8 @@ class MoneyBotApp(tk.Tk):
     def _show_account(self, acct, trades):
         self._set_fig(self.acct_figs, "balance", f"{acct.balance:,.2f}")
         self._set_fig(self.acct_figs, "nav", f"{acct.nav:,.2f}")
-        start = self.engine.risk.day_start_equity if self.engine else 0
+        risk = getattr(self.engine, "risk", None)
+        start = risk.day_start_equity if risk else 0
         if start:
             self._set_fig(self.acct_figs, "today", f"{acct.nav - start:+,.2f}", acct.nav >= start)
         self._set_fig(self.acct_figs, "trades", str(len(trades)))
@@ -1210,8 +1403,11 @@ class MoneyBotApp(tk.Tk):
             return
 
         def task(progress):
-            from .engine import TradingEngine
-            TradingEngine(self.cfg, self._make_broker()).flatten("closed from the app")
+            broker = self._make_broker()
+            for t in broker.get_open_trades():
+                if t.tag in BOT_TAGS:
+                    log.info("Closing %s trade %s (%+d units): closed from the app", t.instrument, t.id, t.units)
+                    broker.close_trade(t.id)
 
         self.run_task("Closing bot trades", task, lambda _: self.status.set("Bot trades closed"))
 
